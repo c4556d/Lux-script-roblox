@@ -107,6 +107,106 @@ local LastMovementTime = 0
 local FOLLOW_SPEED = 16 -- Velocidad de seguimiento
 local FOLLOW_DISTANCE = 5 -- Distancia mínima para seguir
 local IDLE_TIMEOUT = 5 -- Segundos de inactividad antes de detener
+
+-- Función para detener seguimiento
+local function StopFollowing()
+    if FollowConnection then
+        FollowConnection:Disconnect()
+        FollowConnection = nil
+    end
+    FollowTarget = nil
+    LastTargetPosition = nil
+    LastMovementTime = 0
+    
+    -- Detener movimiento del personaje
+    local character = LP.Character
+    if character then
+        local humanoid = character:FindFirstChild("Humanoid")
+        if humanoid then
+            humanoid:Move(Vector3.new(0, 0, 0))
+        end
+    end
+    
+    print("[Lux] Seguimiento detenido")
+end
+
+-- Función para seguir a un jugador
+local function FollowPlayer(targetPlayer)
+    if not targetPlayer or not targetPlayer.Character then
+        return false, "Jugador no encontrado"
+    end
+    
+    local character = LP.Character
+    if not character then
+        return false, "Tu personaje no existe"
+    end
+    
+    local humanoid = character:FindFirstChild("Humanoid")
+    local rootPart = character:FindFirstChild("HumanoidRootPart")
+    
+    if not humanoid or not rootPart then
+        return false, "Componentes del personaje no encontrados"
+    end
+    
+    -- Detener seguimiento anterior si existe
+    if FollowConnection then
+        StopFollowing()
+    end
+    
+    FollowTarget = targetPlayer
+    LastMovementTime = tick()
+    
+    print("[Lux] Siguiendo a:", targetPlayer.DisplayName or targetPlayer.Name)
+    
+    -- Loop de seguimiento
+    FollowConnection = game:GetService("RunService").Heartbeat:Connect(function()
+        if not FollowTarget or not FollowTarget.Character then
+            StopFollowing()
+            SendChatMessage("Perdí al jugador 😅")
+            return
+        end
+        
+        local targetChar = FollowTarget.Character
+        local targetRoot = targetChar:FindFirstChild("HumanoidRootPart")
+        
+        if not targetRoot or not rootPart or not humanoid then
+            StopFollowing()
+            return
+        end
+        
+        local currentPos = targetRoot.Position
+        local distance = (rootPart.Position - currentPos).Magnitude
+        
+        -- Verificar si el objetivo se movió
+        if LastTargetPosition then
+            local moved = (currentPos - LastTargetPosition).Magnitude
+            if moved > 0.5 then
+                LastMovementTime = tick()
+            end
+        end
+        
+        LastTargetPosition = currentPos
+        
+        -- Verificar timeout de inactividad
+        if (tick() - LastMovementTime) > IDLE_TIMEOUT then
+            StopFollowing()
+            SendChatMessage("Te quedaste quieto mucho tiempo, me detengo 😴")
+            return
+        end
+        
+        -- Seguir si está lejos
+        if distance > FOLLOW_DISTANCE then
+            local direction = (currentPos - rootPart.Position).Unit
+            humanoid:Move(direction)
+            humanoid.WalkSpeed = FOLLOW_SPEED
+        else
+            humanoid:Move(Vector3.new(0, 0, 0))
+        end
+    end)
+    
+    return true, "Siguiendo a " .. (targetPlayer.DisplayName or targetPlayer.Name)
+end
+
 -- ============================================
 -- SISTEMA DE COOLDOWN PARA COMANDOS ESPECIALES
 -- ============================================
@@ -2204,8 +2304,7 @@ end
 elseif suggestions and #suggestions > 0 then
 reply = "🤔 No encontré ese script. ¿Quisiste decir: " .. suggestions[1].keyword .. "?"
 else
-reply = "❌ Script no encontrado. Escribe 'scripts' para ver
-the list."
+reply = "❌ Script no encontrado. Escribe 'scripts' para ver la lista."
 end
 end
 end
@@ -2633,63 +2732,6 @@ if userMessage:lower() == "dejar de proteger" or userMessage:lower() == "no prot
         SendChatMessage("🛑 " .. message)
     else
         SendChatMessage("❌ " .. message)
-    end
-    return
-end
--- Comando especial: teleportarse a un jugador
-if userMessage:lower():match("^tp a%s+") or userMessage:lower():match("^teleport a%s+") then
-    local canUse, remaining = CanUseCommand(userId, "tpplayer")
-    if not canUse then
-        SendChatMessage("Espera " .. remaining .. "s ⏳")
-        return
-    end
-    
-    local searchName = userMessage:lower():match("^tp a%s+(.+)") or 
-                      userMessage:lower():match("^teleport a%s+(.+)")
-    
-    if searchName and #searchName >= 3 then
-        -- Buscar jugador con coincidencia mínima de 4 letras
-        local bestMatch = nil
-        local bestMatchLength = 0
-        
-        for _, player in ipairs(Players:GetPlayers()) do
-            local displayName = (player.DisplayName or ""):lower()
-            local username = player.Name:lower()
-            
-            -- Buscar coincidencia
-            if displayName:find(searchName, 1, true) or username:find(searchName, 1, true) then
-                local matchLength = math.min(#searchName, #username)
-                if matchLength > bestMatchLength then
-                    bestMatch = player
-                    bestMatchLength = matchLength
-                end
-            end
-        end
-        
-        if bestMatch and bestMatch.Character then
-            local targetRoot = bestMatch.Character:FindFirstChild("HumanoidRootPart")
-            if targetRoot then
-                -- Teleportar al jugador
-                local character = LP.Character
-                local rootPart = character and character:FindFirstChild("HumanoidRootPart")
-                
-                if rootPart then
-                    -- Teleport con offset para no quedar encima
-                    local targetPos = targetRoot.Position + Vector3.new(3, 0, 3)
-                    rootPart.CFrame = CFrame.new(targetPos)
-                    
-                    SendChatMessage("TP a " .. (bestMatch.DisplayName or bestMatch.Name) .. " ✅")
-                else
-                    SendChatMessage("error no encontre tu personaje")
-                end
-            else
-                SendChatMessage("jugador sin personaje")
-            end
-        else
-            SendChatMessage("no encontre a '" .. searchName .. "'")
-        end
-    else
-        SendChatMessage("nombre muy corto min 3 letras")
     end
     return
 end
